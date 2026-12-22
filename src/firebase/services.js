@@ -3,6 +3,8 @@ import {
   collection,
   addDoc,
   doc,
+  getDoc,
+  setDoc,
   updateDoc,
   deleteDoc,
   serverTimestamp,
@@ -16,6 +18,78 @@ function requireFirebase() {
       'Firebase is not configured yet. Please add your real Firebase credentials to .env and deploy Cloud Functions.'
     );
   }
+}
+
+// --- Ensure Google/Authenticated Customer Profile Exists (No Duplicates) ---
+
+const inFlightProfileSync = new Map();
+
+export async function ensureCustomerProfile(user) {
+  requireFirebase();
+  if (!user?.uid) return null;
+
+  if (inFlightProfileSync.has(user.uid)) {
+    return inFlightProfileSync.get(user.uid);
+  }
+
+  const task = (async () => {
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    const displayName = (user.displayName || cleanEmail.split('@')[0] || 'Customer').slice(0, 80);
+    const photoURL = user.photoURL || '';
+
+    const customerRef = doc(db, 'customers', user.uid);
+    const loyaltyRef = doc(db, 'loyalty', user.uid);
+    const [customerSnap, loyaltySnap] = await Promise.all([
+      getDoc(customerRef),
+      getDoc(loyaltyRef),
+    ]);
+
+    if (!customerSnap.exists()) {
+      await setDoc(customerRef, {
+        customerId: user.uid,
+        fullName: displayName,
+        email: cleanEmail,
+        photoURL,
+        phoneNumber: '',
+        rawPhone: '',
+        profilePhotoPath: '',
+        idProofPath: '',
+        collegeIdPath: '',
+        documentStatus: 'Not Uploaded',
+        rejectionReason: '',
+        consentAccepted: false,
+        consentTimestamp: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existing = customerSnap.data();
+      const updates = { updatedAt: serverTimestamp() };
+      if (displayName && !existing.fullName) updates.fullName = displayName;
+      if (photoURL && existing.photoURL !== photoURL) updates.photoURL = photoURL;
+      await updateDoc(customerRef, updates);
+    }
+
+    if (!loyaltySnap.exists()) {
+      await setDoc(loyaltyRef, {
+        customerId: user.uid,
+        completedBookings: 0,
+        totalCompletedAllTime: 0,
+        totalRewardsEarned: 0,
+        totalRewardsRedeemed: 0,
+        rewardEligible: false,
+        rewardStatus: 'in_progress',
+        lastUpdated: serverTimestamp(),
+      });
+    }
+
+    return { uid: user.uid, displayName, email: cleanEmail, photoURL };
+  })().finally(() => {
+    inFlightProfileSync.delete(user.uid);
+  });
+
+  inFlightProfileSync.set(user.uid, task);
+  return task;
 }
 
 // --- Cloud Function Callables (Trusted Backend) ---

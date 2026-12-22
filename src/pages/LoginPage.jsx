@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   browserLocalPersistence,
+  getRedirectResult,
   GoogleAuthProvider,
   setPersistence,
-  signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
+import { ensureCustomerProfile } from '../firebase/services';
+import { useAuth } from '../context/AuthContext';
 
 function GoogleLogo() {
   return (
@@ -52,11 +54,73 @@ function BrandMark() {
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { user, loading: authLoading } = useAuth();
 
-  const [loading, setLoading] = useState(false);
+  const [checkingRedirect, setCheckingRedirect] = useState(true);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState('');
 
   const missingFirebaseConfig = !isFirebaseConfigured || !auth || !db;
+
+  // Handle Google sign-in redirect result after returning from Google's auth page
+  useEffect(() => {
+    let active = true;
+
+    async function resolveRedirect() {
+      if (missingFirebaseConfig) {
+        if (active) setCheckingRedirect(false);
+        return;
+      }
+
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        const result = await getRedirectResult(auth);
+
+        if (result?.user) {
+          const saved = await ensureCustomerProfile(result.user);
+          if (!active) return;
+          toast.success(`Welcome${saved?.displayName ? `, ${saved.displayName.split(' ')[0]}` : ''}!`);
+          navigate('/', { replace: true });
+          return;
+        }
+      } catch (err) {
+        console.error('Google redirect sign-in error:', err);
+        if (active) {
+          setError(
+            getFriendlyFirebaseError(
+              err,
+              'Google sign-in could not be completed. Please try again.'
+            )
+          );
+        }
+      } finally {
+        if (active) setCheckingRedirect(false);
+      }
+    }
+
+    resolveRedirect();
+    return () => {
+      active = false;
+    };
+  }, [missingFirebaseConfig, navigate]);
+
+  // If already authenticated (after redirect check completes), ensure profile exists & redirect home
+  useEffect(() => {
+    if (checkingRedirect || authLoading || !user || missingFirebaseConfig) return;
+
+    let active = true;
+    ensureCustomerProfile(user)
+      .catch((err) => {
+        console.error('Customer profile sync error:', err);
+      })
+      .finally(() => {
+        if (active) navigate('/', { replace: true });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [checkingRedirect, authLoading, user, missingFirebaseConfig, navigate]);
 
   const handleGoogleSignIn = async () => {
     setError('');
@@ -67,70 +131,22 @@ export default function LoginPage() {
       return;
     }
 
-    setLoading(true);
+    setRedirecting(true);
     try {
       await setPersistence(auth, browserLocalPersistence);
 
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-
-      const cleanEmail = (user.email || '').trim().toLowerCase();
-      const displayName = (user.displayName || cleanEmail.split('@')[0] || 'Customer').slice(0, 80);
-      const photoURL = user.photoURL || '';
-
-      const customerRef = doc(db, 'customers', user.uid);
-      const customerSnap = await getDoc(customerRef);
-
-      if (!customerSnap.exists()) {
-        await Promise.all([
-          setDoc(customerRef, {
-            customerId: user.uid,
-            fullName: displayName,
-            email: cleanEmail,
-            photoURL,
-            phoneNumber: '',
-            rawPhone: '',
-            profilePhotoPath: '',
-            idProofPath: '',
-            collegeIdPath: '',
-            documentStatus: 'Not Uploaded',
-            rejectionReason: '',
-            consentAccepted: false,
-            consentTimestamp: null,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }),
-          setDoc(doc(db, 'loyalty', user.uid), {
-            customerId: user.uid,
-            completedBookings: 0,
-            totalCompletedAllTime: 0,
-            totalRewardsEarned: 0,
-            totalRewardsRedeemed: 0,
-            rewardEligible: false,
-            rewardStatus: 'in_progress',
-            lastUpdated: serverTimestamp(),
-          }),
-        ]);
-      } else {
-        const existing = customerSnap.data();
-        const updates = { updatedAt: serverTimestamp() };
-        if (displayName && !existing.fullName) updates.fullName = displayName;
-        if (photoURL && existing.photoURL !== photoURL) updates.photoURL = photoURL;
-        await updateDoc(customerRef, updates);
-      }
-
-      toast.success(`Welcome${displayName ? `, ${displayName.split(' ')[0]}` : ''}!`);
-      navigate('/', { replace: true });
+      await signInWithRedirect(auth, provider);
     } catch (err) {
-      console.error(err);
-      setError(getFriendlyFirebaseError(err, 'Unable to sign in with Google right now.'));
-    } finally {
-      setLoading(false);
+      console.error('Google sign-in redirect launch error:', err);
+      setError(getFriendlyFirebaseError(err, 'Unable to start Google sign-in right now.'));
+      setRedirecting(false);
     }
   };
+
+  const isBusy = checkingRedirect || redirecting;
 
   return (
     <div className="flex min-h-[82vh] items-center justify-center bg-[#FAFAFA] px-4 py-12">
@@ -150,14 +166,16 @@ export default function LoginPage() {
 
         <button
           type="button"
-          disabled={loading || missingFirebaseConfig}
+          disabled={isBusy || missingFirebaseConfig}
           onClick={handleGoogleSignIn}
           className="mt-14 flex w-full items-center justify-center gap-3.5 rounded-2xl border border-[#E5E5E5] bg-white px-6 py-4 text-base font-medium text-[#222222] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#D4D4D4] hover:bg-[#FAFAFA] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:text-[17px]"
         >
-          {loading ? (
+          {isBusy ? (
             <>
               <Loader2 className="h-5 w-5 animate-spin text-[#444444]" />
-              <span>Signing in with Google...</span>
+              <span>
+                {redirecting ? 'Redirecting to Google...' : 'Completing sign-in...'}
+              </span>
             </>
           ) : (
             <>
