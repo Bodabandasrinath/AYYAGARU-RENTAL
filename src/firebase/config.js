@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
@@ -11,6 +12,7 @@ const firebaseConfig = {
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 };
 
 const placeholderValues = [
@@ -29,6 +31,7 @@ export const isFirebaseConfigured = Boolean(
 );
 
 let app = null;
+let analytics = null;
 let auth = null;
 let db = null;
 let storage = null;
@@ -40,6 +43,18 @@ if (isFirebaseConfigured) {
   db = getFirestore(app);
   storage = getStorage(app);
   functions = getFunctions(app, import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'asia-south1');
+
+  if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+    isAnalyticsSupported()
+      .then((supported) => {
+        if (supported) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        analytics = null;
+      });
+  }
 
   if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
@@ -88,4 +103,4 @@ export function getFriendlyFirebaseError(err, fallback = 'Something went wrong. 
   return fallback;
 }
 
-export { app, auth, db, storage, functions };
+export { app, analytics, auth, db, storage, functions };
