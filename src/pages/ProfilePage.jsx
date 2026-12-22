@@ -21,19 +21,23 @@ import { db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/
 import { callGetSignedDocumentUrl, uploadPrivateCustomerDoc } from '../firebase/services';
 import StatusBadge from '../components/StatusBadge';
 import LoyaltyCard from '../components/LoyaltyCard';
-import { formatDateTime } from '../utils/constants';
+import { INDIAN_PHONE_REGEX, formatDateTime, normalizeIndianPhone } from '../utils/constants';
 
 export default function ProfilePage() {
   const { user, profile, loyalty } = useAuth();
   const [fullName, setFullName] = useState(profile?.fullName || '');
+  const [phoneInput, setPhoneInput] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(Boolean(profile?.consentAccepted));
   const [savingName, setSavingName] = useState(false);
   const [uploadingField, setUploadingField] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [rewardHistory, setRewardHistory] = useState([]);
 
+  const hasSavedPhone = Boolean(profile?.phoneNumber || user?.phoneNumber);
+
   useEffect(() => {
     if (profile?.fullName !== undefined) setFullName(profile.fullName || '');
+    if (profile?.rawPhone) setPhoneInput(profile.rawPhone);
     if (profile?.consentAccepted) setConsentAccepted(true);
   }, [profile]);
 
@@ -90,11 +94,22 @@ export default function ProfilePage() {
     }
     setSavingName(true);
     try {
-      await updateDoc(doc(db, 'customers', user.uid), {
+      const updates = {
         fullName: fullName.trim(),
         updatedAt: serverTimestamp(),
-      });
-      toast.success('Profile name updated.');
+      };
+      if (!hasSavedPhone && phoneInput.trim()) {
+        const cleanPhone = normalizeIndianPhone(phoneInput);
+        if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
+          toast.error('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
+          setSavingName(false);
+          return;
+        }
+        updates.phoneNumber = `+91${cleanPhone}`;
+        updates.rawPhone = cleanPhone;
+      }
+      await updateDoc(doc(db, 'customers', user.uid), updates);
+      toast.success('Profile updated.');
     } catch (err) {
       toast.error(getFriendlyFirebaseError(err, 'Could not update profile.'));
     } finally {
@@ -254,14 +269,25 @@ export default function ProfilePage() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
-                    Verified Phone Number
+                    {hasSavedPhone ? 'Verified Phone Number' : 'Mobile Number'}
                   </label>
-                  <input
-                    type="text"
-                    disabled
-                    value={profile?.phoneNumber || user?.phoneNumber || ''}
-                    className="input-field bg-navy-50 text-navy-600"
-                  />
+                  {hasSavedPhone ? (
+                    <input
+                      type="text"
+                      disabled
+                      value={profile?.phoneNumber || user?.phoneNumber || ''}
+                      className="input-field bg-navy-50 text-navy-600"
+                    />
+                  ) : (
+                    <input
+                      type="tel"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(normalizeIndianPhone(e.target.value))}
+                      placeholder="10-digit Indian mobile number"
+                      maxLength={10}
+                      className="input-field"
+                    />
+                  )}
                 </div>
                 <button type="submit" disabled={savingName} className="btn-navy w-full py-3">
                   {savingName ? 'Saving...' : 'Save Profile Changes'}

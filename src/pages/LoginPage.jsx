@@ -1,283 +1,165 @@
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import {
-  browserLocalPersistence,
-  browserSessionPersistence,
-  sendPasswordResetEmail,
-  setPersistence,
-  signInWithEmailAndPassword,
-} from 'firebase/auth';
-import { Mail, KeyRound, Eye, EyeOff, Loader2, AlertCircle, X, Bike, CheckCircle2 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { auth, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
+import { auth, db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function GoogleLogo() {
+  return (
+    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
+
+function BrandMark() {
+  return (
+    <svg className="h-12 w-12 text-[#262626]" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <circle cx="24" cy="24" r="5" stroke="currentColor" strokeWidth="2.4" />
+      <circle cx="24" cy="11" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="33.2" cy="14.8" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="37" cy="24" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="33.2" cy="33.2" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="24" cy="37" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="14.8" cy="33.2" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="11" cy="24" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+      <circle cx="14.8" cy="14.8" r="3.4" stroke="currentColor" strokeWidth="2.2" />
+    </svg>
+  );
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from || '/profile';
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Forgot Password modal state (Firebase Password Reset Email)
-  const [showResetModal, setShowResetModal] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetBusy, setResetBusy] = useState(false);
-  const [resetError, setResetError] = useState('');
-  const [resetSent, setResetSent] = useState(false);
-
-  const handleLogin = async (e) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setError('');
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-    if (!password) {
-      setError('Please enter your password.');
-      return;
-    }
-    if (!isFirebaseConfigured || !auth) {
+    if (!isFirebaseConfigured || !auth || !db) {
       setError('Firebase is not configured yet. Please add your real Firebase config to .env.');
       return;
     }
 
     setLoading(true);
     try {
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      );
-      await signInWithEmailAndPassword(auth, cleanEmail, password);
-      toast.success('Welcome back to AYYAGARU RENTAL!');
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+      const customerRef = doc(db, 'customers', user.uid);
+      const customerSnap = await getDoc(customerRef);
+
+      if (!customerSnap.exists()) {
+        const cleanEmail = (user.email || '').trim().toLowerCase();
+        const displayName = (user.displayName || cleanEmail.split('@')[0] || 'Customer').slice(
+          0,
+          80
+        );
+
+        await Promise.all([
+          setDoc(customerRef, {
+            customerId: user.uid,
+            fullName: displayName,
+            email: cleanEmail,
+            phoneNumber: '',
+            rawPhone: '',
+            profilePhotoPath: '',
+            idProofPath: '',
+            collegeIdPath: '',
+            documentStatus: 'Not Uploaded',
+            rejectionReason: '',
+            consentAccepted: false,
+            consentTimestamp: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          setDoc(doc(db, 'loyalty', user.uid), {
+            customerId: user.uid,
+            completedBookings: 0,
+            totalCompletedAllTime: 0,
+            totalRewardsEarned: 0,
+            totalRewardsRedeemed: 0,
+            rewardEligible: false,
+            rewardStatus: 'in_progress',
+            lastUpdated: serverTimestamp(),
+          }),
+        ]);
+      }
+
+      toast.success(`Welcome${user.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}!`);
       navigate(from, { replace: true });
     } catch (err) {
       console.error(err);
-      setError(getFriendlyFirebaseError(err, 'Invalid email or password.'));
+      setError(getFriendlyFirebaseError(err, 'Unable to sign in with Google right now.'));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleResetPassword = async (e) => {
-    e.preventDefault();
-    setResetError('');
-    const cleanEmail = resetEmail.trim().toLowerCase();
-
-    if (!EMAIL_REGEX.test(cleanEmail)) {
-      setResetError('Please enter a valid email address.');
-      return;
-    }
-    if (!isFirebaseConfigured || !auth) {
-      setResetError('Firebase is not configured yet.');
-      return;
-    }
-
-    setResetBusy(true);
-    try {
-      await sendPasswordResetEmail(auth, cleanEmail);
-      setResetSent(true);
-      toast.success('Password reset link sent to your email.');
-    } catch (err) {
-      setResetError(getFriendlyFirebaseError(err, 'Could not send password reset email.'));
-    } finally {
-      setResetBusy(false);
-    }
-  };
-
-  const openResetModal = () => {
-    setResetEmail(email.trim());
-    setResetError('');
-    setResetSent(false);
-    setShowResetModal(true);
-  };
-
   return (
-    <div className="flex min-h-[82vh] items-center justify-center bg-navy-50/70 px-4 py-12">
-      <div className="w-full max-w-md rounded-3xl border border-navy-100 bg-white p-7 shadow-card-hover sm:p-10">
-        <div className="mb-6 text-center">
-          <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-navy-900 text-brandYellow-400 shadow-lg">
-            <Bike className="h-7 w-7" />
-          </div>
-          <h1 className="mt-4 font-display text-2xl font-extrabold text-navy-900 sm:text-3xl">
-            Customer Login
-          </h1>
-          <p className="mt-1 text-sm text-navy-500">
-            Sign in with your email to access bookings & AYYAGARU REWARDS.
-          </p>
-        </div>
+    <div className="flex min-h-[82vh] items-center justify-center bg-[#FAFAFA] px-4 py-12">
+      <div className="flex w-full max-w-[540px] flex-col items-center rounded-[28px] border border-[#EAEAEA] bg-white px-8 py-14 shadow-[0_4px_24px_rgba(0,0,0,0.03)] sm:px-14 sm:py-16">
+        <BrandMark />
 
         {error && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800">
+          <div className="mt-8 flex w-full items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="input-field pl-10"
-              />
-            </div>
-          </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={handleGoogleSignIn}
+          className="mt-14 flex w-full items-center justify-center gap-3.5 rounded-2xl border border-[#E5E5E5] bg-white px-6 py-4 text-[17px] font-medium text-[#222222] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#D4D4D4] hover:bg-[#FAFAFA] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin text-[#444444]" />
+              <span>Connecting to Google...</span>
+            </>
+          ) : (
+            <>
+              <GoogleLogo />
+              <span>Continue with Google</span>
+            </>
+          )}
+        </button>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
-              Password
-            </label>
-            <div className="relative">
-              <KeyRound className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="input-field pl-10 pr-11"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-navy-400 hover:text-navy-900"
-                aria-label="Toggle password visibility"
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-xs">
-            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-navy-700">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="h-4 w-4 rounded accent-navy-900"
-              />
-              Remember Me
-            </label>
-            <button
-              type="button"
-              onClick={openResetModal}
-              className="font-bold text-navy-900 hover:underline"
-            >
-              Forgot Password?
-            </button>
-          </div>
-
-          <button type="submit" disabled={loading} className="btn-primary w-full py-3.5 text-base">
-            {loading ? (
-              <>
-                <Loader2 className="h-5 w-5 animate-spin" />
-                Signing In...
-              </>
-            ) : (
-              'Login'
-            )}
+        <p className="mt-14 text-[15px] text-[#8E8E93]">
+          Already have an account?{' '}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleSignIn}
+            className="font-medium text-[#111111] transition hover:underline disabled:opacity-60"
+          >
+            Sign in
           </button>
-        </form>
-
-        <div className="mt-6 border-t border-navy-100 pt-5 text-center text-sm text-navy-600">
-          New to AYYAGARU RENTAL?{' '}
-          <Link to="/register" className="font-bold text-navy-900 underline">
-            Create New Account
-          </Link>
-        </div>
+        </p>
       </div>
-
-      {/* Forgot Password Modal */}
-      {showResetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-extrabold text-navy-900">
-                Reset Password
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowResetModal(false)}
-                className="rounded-full p-1.5 text-navy-400 hover:bg-navy-100 hover:text-navy-900"
-                aria-label="Close modal"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="mt-1 text-xs text-navy-500">
-              Enter your registered email address and Firebase will send you a password reset link.
-            </p>
-
-            {resetError && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{resetError}</span>
-              </div>
-            )}
-
-            {resetSent ? (
-              <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center">
-                <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" />
-                <p className="mt-2 text-sm font-bold text-emerald-900">Reset Email Sent!</p>
-                <p className="mt-1 text-xs text-emerald-700">
-                  Check your inbox (and spam folder) at <strong>{resetEmail.trim()}</strong> to set
-                  a new password.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowResetModal(false)}
-                  className="btn-navy mt-4 w-full py-2.5 text-xs"
-                >
-                  Back to Login
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleResetPassword} className="mt-4 space-y-3">
-                <div className="relative">
-                  <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
-                  <input
-                    type="email"
-                    required
-                    value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="input-field pl-10"
-                  />
-                </div>
-                <button type="submit" disabled={resetBusy} className="btn-primary w-full py-3">
-                  {resetBusy ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Sending Link...
-                    </>
-                  ) : (
-                    'Send Reset Link'
-                  )}
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

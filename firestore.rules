@@ -39,28 +39,32 @@ service cloud.firestore {
     match /customers/{customerId} {
       allow read: if isOwner(customerId) || isAdmin();
 
-      // Allow authenticated users to create ONLY their own safe initial profile on signup
+      // Allow authenticated users to create ONLY their own safe initial profile on signup (Google or Email Auth)
       allow create: if isOwner(customerId)
         && request.resource.data.keys().hasAll(['customerId', 'fullName', 'email', 'phoneNumber', 'documentStatus', 'consentAccepted', 'createdAt', 'updatedAt'])
         && request.resource.data.customerId == request.auth.uid
         && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() >= 2
+        && request.resource.data.fullName.size() >= 1
         && request.resource.data.fullName.size() <= 80
         && request.resource.data.email is string
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.phoneNumber is string
-        && request.resource.data.phoneNumber.matches('^\\+91[6-9][0-9]{9}$')
+        && (
+          request.resource.data.phoneNumber == ''
+          || request.resource.data.phoneNumber.matches('^\\+91[6-9][0-9]{9}$')
+        )
         && request.resource.data.documentStatus == 'Not Uploaded'
         && request.resource.data.rejectionReason == ''
         && request.resource.data.consentAccepted == false;
 
       // Customers can update ONLY safe profile fields. They cannot self-approve
-      // documentStatus or alter phoneNumber/email/customerId/createdAt.
+      // documentStatus or alter existing phoneNumber/email/customerId/createdAt.
+      // Google Sign-In users who have phoneNumber == '' may set it once to a valid +91 number.
       // Replacing ID Proof or College ID always resets documentStatus to 'Pending'.
       allow update: if (
         isOwner(customerId)
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['fullName', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'rejectionReason', 'updatedAt'])
+            .hasOnly(['fullName', 'phoneNumber', 'rawPhone', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'rejectionReason', 'updatedAt'])
         && (
           (
             request.resource.data.diff(resource.data).affectedKeys().hasAny(['idProofPath', 'collegeIdPath'])
@@ -73,8 +77,20 @@ service cloud.firestore {
             && request.resource.data.rejectionReason == resource.data.rejectionReason
           )
         )
+        && (
+          request.resource.data.phoneNumber == resource.data.phoneNumber
+          || (
+            resource.data.phoneNumber == ''
+            && request.resource.data.phoneNumber is string
+            && request.resource.data.phoneNumber.matches('^\\+91[6-9][0-9]{9}$')
+          )
+        )
+        && (
+          !('rawPhone' in request.resource.data)
+          || request.resource.data.rawPhone == resource.data.rawPhone
+          || resource.data.phoneNumber == ''
+        )
         && request.resource.data.customerId == resource.data.customerId
-        && request.resource.data.phoneNumber == resource.data.phoneNumber
         && (!('email' in resource.data) || request.resource.data.email == resource.data.email)
       ) || isAdmin();
 
