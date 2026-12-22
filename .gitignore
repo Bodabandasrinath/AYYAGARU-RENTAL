@@ -1,0 +1,25 @@
+# Dependencies
+node_modules
+functions/node_modules
+
+# Production build
+dist
+dist-ssr
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+*.pem
+serviceAccountKey.json
+
+# Firebase
+.firebase
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Inter', system-ui, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-brandYellow-400 px-6 py-3 text-sm font-bold text-navy-900 shadow-lg shadow-brandYellow-400/25 transition-all duration-200 hover:bg-brandYellow-300 hover:shadow-glow hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:pointer-events-none;
+  }
+
+  .btn-navy {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-navy-900 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-navy-900/20 transition-all duration-200 hover:bg-navy-800 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 disabled:pointer-events-none;
+  }
+
+  .btn-outline-light {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-white/30 bg-white/10 px-6 py-3 text-sm font-bold text-white backdrop-blur-sm transition-all duration-200 hover:bg-white hover:text-navy-900 hover:-translate-y-0.5;
+  }
+
+  .btn-outline-navy {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-navy-200 bg-white px-6 py-3 text-sm font-bold text-navy-900 transition-all duration-200 hover:border-navy-900 hover:bg-navy-50;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-navy-200 bg-white px-4 py-3 text-sm text-navy-900 placeholder-navy-400 transition focus:border-navy-900 focus:outline-none focus:ring-4 focus:ring-brandYellow-400/30;
+  }
+
+  .section-badge {
+    @apply inline-flex items-center gap-1.5 rounded-full bg-brandYellow-100 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-navy-900;
+  }
+
+  .card-surface {
+    @apply rounded-2xl border border-navy-100 bg-white shadow-card transition-all duration-300;
+  }
+
+  .glass-dark {
+    @apply bg-navy-900/80 backdrop-blur-md border border-white/10;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #9fb3c8;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334e68;
+}
+
+.hero-grid-pattern {
+  background-image:
+    radial-gradient(circle at 20% 30%, rgba(250, 204, 21, 0.14), transparent 40%),
+    radial-gradient(circle at 80% 70%, rgba(56, 189, 248, 0.12), transparent 45%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: auto, auto, 44px 44px, 44px 44px;
+}

@@ -1,0 +1,50 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+
+    function isValidImageOrPdf() {
+      return request.resource.size < 5 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf');
+    }
+
+    function isValidImage() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // PRIVATE Customer Identity Documents & Profile Photos
+    // NEVER publicly readable. Accessible only by owning customer or authorized admins
+    // (or via short-lived signed URLs issued by Cloud Functions).
+    match /customer-docs/{customerId}/{allPaths=**} {
+      allow read: if isOwner(customerId) || isAdmin();
+      allow write: if isOwner(customerId) && isValidImageOrPdf();
+      allow delete: if isOwner(customerId) || isAdmin();
+    }
+
+    // Vehicle Gallery Photographs (Public read, Admin write only)
+    match /bikes/{bikeId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidImage();
+      allow delete: if isAdmin();
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

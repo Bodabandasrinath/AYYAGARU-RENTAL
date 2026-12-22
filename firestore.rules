@@ -1,0 +1,117 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.role == 'admin'
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // --- Completely Locked: Password hashes & auth credentials ---
+    // Only Firebase Cloud Functions (Admin SDK) can read/write this collection.
+    match /authCredentials/{docId} {
+      allow read, write: if false;
+    }
+
+    // --- Phone lookup index (Admin SDK only) ---
+    match /phoneIndex/{phone} {
+      allow read, write: if false;
+    }
+
+    // --- Admins Collection ---
+    match /admins/{adminId} {
+      allow read: if isOwner(adminId) || isAdmin();
+      allow write: if false; // Managed exclusively via Admin SDK seed script
+    }
+
+    // --- Customers Collection ---
+    match /customers/{customerId} {
+      allow read: if isOwner(customerId) || isAdmin();
+
+      // Customers can update ONLY safe profile fields. They cannot self-approve
+      // documentStatus or alter phoneNumber/customerId/createdAt.
+      allow update: if (
+        isOwner(customerId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['fullName', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'updatedAt'])
+        && (
+          // Allow keeping existing status OR resetting back to Pending when re-uploading a rejected doc
+          request.resource.data.documentStatus == resource.data.documentStatus
+          || (resource.data.documentStatus in ['Not Uploaded', 'Rejected'] && request.resource.data.documentStatus == 'Pending')
+          || (resource.data.documentStatus == 'Pending' && request.resource.data.documentStatus == 'Pending')
+        )
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.phoneNumber == resource.data.phoneNumber
+      ) || isAdmin();
+
+      // Creation happens through Cloud Function `registerWithPhoneAndPassword`
+      allow create, delete: if isAdmin();
+    }
+
+    // --- Bikes Collection ---
+    match /bikes/{bikeId} {
+      allow read: if true; // Public gallery and availability display
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- Rental Packages Collection ---
+    match /rentalPackages/{packageId} {
+      allow read: if true; // Public pricing display
+      allow create, update, delete: if isAdmin();
+    }
+
+    // --- Bookings Collection ---
+    // Direct client writes are blocked; all bookings & status transitions run via
+    // Cloud Functions transactions to prevent double booking and reward tampering.
+    match /bookings/{bookingId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // --- Loyalty Collection ---
+    match /loyalty/{customerId} {
+      allow read: if isOwner(customerId) || isAdmin();
+      allow create, update, delete: if false; // Cloud Functions Admin SDK transactions only
+    }
+
+    // --- Reward History Collection ---
+    match /rewardHistory/{rewardId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow create, update, delete: if false; // Cloud Functions Admin SDK transactions only
+    }
+
+    // --- Loyalty Audit Logs (Admin read only, Cloud Functions write only) ---
+    match /loyaltyAuditLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // --- Contact Enquiries ---
+    match /enquiries/{enquiryId} {
+      allow create: if
+        request.resource.data.keys().hasAll(['customerName', 'phoneNumber', 'message', 'createdAt'])
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() >= 2
+        && request.resource.data.customerName.size() <= 100
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.phoneNumber.matches('^(\\+91)?[6-9][0-9]{9}$')
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 5
+        && request.resource.data.message.size() <= 1000;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}
