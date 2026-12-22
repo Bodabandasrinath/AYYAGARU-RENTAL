@@ -1,151 +1,60 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RecaptchaVerifier, signInWithPhoneNumber } from 'firebase/auth';
+import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
+  Mail,
   Phone,
   ShieldCheck,
   KeyRound,
   Eye,
   EyeOff,
-  CheckCircle2,
   Loader2,
   User,
   Bike,
   AlertCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { auth, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
-import { callRegisterWithPhoneAndPassword } from '../firebase/services';
+import { auth, db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import {
   INDIAN_PHONE_REGEX,
   STRONG_PASSWORD_REGEX,
   normalizeIndianPhone,
 } from '../utils/constants';
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function RegisterPage() {
   const navigate = useNavigate();
-  const recaptchaRef = useRef(null);
-  const confirmationRef = useRef(null);
 
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [sendingOtp, setSendingOtp] = useState(false);
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    return () => {
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore cleanup error
-        }
-        recaptchaRef.current = null;
-      }
-    };
-  }, []);
-
-  const setupRecaptcha = () => {
-    if (!recaptchaRef.current) {
-      recaptchaRef.current = new RecaptchaVerifier(auth, 'recaptcha-container-register', {
-        size: 'invisible',
-      });
-    }
-    return recaptchaRef.current;
-  };
-
-  const handleGenerateOtp = async () => {
-    setError('');
-    const cleanPhone = normalizeIndianPhone(phone);
-    if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
-      setError('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
-      return;
-    }
-    if (!isFirebaseConfigured || !auth) {
-      setError(
-        'Firebase Phone Authentication is not configured yet. Add your real Firebase credentials in .env to send live OTP SMS.'
-      );
-      return;
-    }
-
-    setSendingOtp(true);
-    try {
-      const appVerifier = setupRecaptcha();
-      const confirmationResult = await signInWithPhoneNumber(auth, `+91${cleanPhone}`, appVerifier);
-      confirmationRef.current = confirmationResult;
-      setOtpSent(true);
-      toast.success(`OTP sent to +91 ${cleanPhone}`);
-    } catch (err) {
-      console.error(err);
-      setError(
-        getFriendlyFirebaseError(
-          err,
-          'Failed to send OTP. Check Firebase Phone Auth settings and try again.'
-        )
-      );
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore
-        }
-        recaptchaRef.current = null;
-      }
-    } finally {
-      setSendingOtp(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    setError('');
-    if (!/^\d{6}$/.test(otp.trim())) {
-      setError('Please enter the 6-digit OTP received via SMS.');
-      return;
-    }
-    if (!confirmationRef.current) {
-      setError('Please generate an OTP first.');
-      return;
-    }
-
-    setVerifyingOtp(true);
-    try {
-      await confirmationRef.current.confirm(otp.trim());
-      setOtpVerified(true);
-      toast.success('Mobile number verified successfully!');
-    } catch (err) {
-      console.error(err);
-      setError(
-        getFriendlyFirebaseError(
-          err,
-          'Invalid or expired OTP. Please check the code and try again.'
-        )
-      );
-    } finally {
-      setVerifyingOtp(false);
-    }
-  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
 
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
     const cleanPhone = normalizeIndianPhone(phone);
-    if (fullName.trim().length < 2) {
+
+    if (cleanName.length < 2) {
       setError('Please enter your full name (at least 2 characters).');
       return;
     }
-    if (!otpVerified) {
-      setError('Please verify your phone number with OTP before registering.');
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
       return;
     }
     if (!STRONG_PASSWORD_REGEX.test(password)) {
@@ -158,18 +67,48 @@ export default function RegisterPage() {
       setError('Password and Confirm Password do not match.');
       return;
     }
+    if (!isFirebaseConfigured || !auth || !db) {
+      setError('Firebase is not configured yet. Please add your real Firebase credentials in .env.');
+      return;
+    }
 
     setRegistering(true);
     try {
-      await callRegisterWithPhoneAndPassword({
-        fullName: fullName.trim(),
-        phoneNumber: cleanPhone,
-        password,
-        confirmPassword,
-      });
-      if (auth?.currentUser) {
-        await auth.currentUser.getIdToken(true);
-      }
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      const uid = cred.user.uid;
+      const e164Phone = `+91${cleanPhone}`;
+
+      await updateProfile(cred.user, { displayName: cleanName });
+
+      await Promise.all([
+        setDoc(doc(db, 'customers', uid), {
+          customerId: uid,
+          fullName: cleanName,
+          email: cleanEmail,
+          phoneNumber: e164Phone,
+          rawPhone: cleanPhone,
+          profilePhotoPath: '',
+          idProofPath: '',
+          collegeIdPath: '',
+          documentStatus: 'Not Uploaded',
+          rejectionReason: '',
+          consentAccepted: false,
+          consentTimestamp: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        setDoc(doc(db, 'loyalty', uid), {
+          customerId: uid,
+          completedBookings: 0,
+          totalCompletedAllTime: 0,
+          totalRewardsEarned: 0,
+          totalRewardsRedeemed: 0,
+          rewardEligible: false,
+          rewardStatus: 'in_progress',
+          lastUpdated: serverTimestamp(),
+        }),
+      ]);
+
       toast.success('Registration complete! Welcome to AYYAGARU RENTAL.');
       navigate('/profile');
     } catch (err) {
@@ -193,8 +132,7 @@ export default function RegisterPage() {
               Join <span className="text-brandYellow-400">AYYAGARU RENTAL</span> Today
             </h2>
             <p className="mt-2 text-sm text-navy-200">
-              Quick OTP-verified signup for Parul University students, employees & Vadodara
-              residents.
+              Quick email signup for Parul University students, employees & Vadodara residents.
             </p>
           </div>
 
@@ -204,10 +142,10 @@ export default function RegisterPage() {
               Real Firebase Security
             </div>
             <ul className="space-y-2 text-navy-200">
-              <li>• Live SMS OTP via Firebase Phone Authentication</li>
-              <li>• Salted scrypt password hashing on trusted Cloud Functions</li>
+              <li>• Secure Firebase Email Authentication (never plain-text passwords)</li>
               <li>• Private encrypted ID document storage (no public URLs)</li>
               <li>• Automatic 6+1 loyalty reward tracking</li>
+              <li>• Role-based Firestore & Storage security rules</li>
             </ul>
           </div>
         </div>
@@ -232,7 +170,7 @@ export default function RegisterPage() {
           )}
 
           <form onSubmit={handleRegister} className="mt-6 space-y-4">
-            {/* Full Name (optional at signup, editable in Profile) */}
+            {/* Full Name */}
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
                 Full Name
@@ -243,6 +181,7 @@ export default function RegisterPage() {
                   type="text"
                   required
                   minLength={2}
+                  autoComplete="name"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Enter your full name"
@@ -251,84 +190,44 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Phone Number + Generate OTP */}
+            {/* Email Address */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="input-field pl-10"
+                />
+              </div>
+            </div>
+
+            {/* Phone Number */}
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
                 Indian Mobile Number
               </label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <Phone className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
-                  <input
-                    type="tel"
-                    required
-                    disabled={otpVerified}
-                    value={phone}
-                    onChange={(e) => setPhone(normalizeIndianPhone(e.target.value))}
-                    placeholder="9876543210"
-                    className="input-field pl-10 disabled:bg-navy-50"
-                    maxLength={10}
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={sendingOtp || otpVerified}
-                  onClick={handleGenerateOtp}
-                  className="btn-navy shrink-0 px-5 py-3 text-xs"
-                >
-                  {sendingOtp ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Sending...
-                    </>
-                  ) : otpVerified ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      Verified
-                    </>
-                  ) : otpSent ? (
-                    'Resend OTP'
-                  ) : (
-                    'Generate OTP'
-                  )}
-                </button>
+              <div className="relative">
+                <Phone className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
+                <input
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(normalizeIndianPhone(e.target.value))}
+                  placeholder="9876543210"
+                  className="input-field pl-10"
+                  maxLength={10}
+                />
               </div>
             </div>
-
-            {/* Enter OTP + Verify OTP */}
-            {otpSent && !otpVerified && (
-              <div className="rounded-2xl border border-brandYellow-300 bg-brandYellow-50/60 p-4">
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-800">
-                  Enter 6-Digit OTP
-                </label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                    placeholder="• • • • • •"
-                    className="input-field flex-1 text-center font-mono text-base font-bold tracking-widest"
-                  />
-                  <button
-                    type="button"
-                    disabled={verifyingOtp}
-                    onClick={handleVerifyOtp}
-                    className="btn-primary shrink-0 px-5 py-3 text-xs"
-                  >
-                    {verifyingOtp ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Verifying...
-                      </>
-                    ) : (
-                      'Verify OTP'
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Create Password */}
             <div>
@@ -340,6 +239,7 @@ export default function RegisterPage() {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min 8 chars, A-Z, a-z, 0-9 & symbol"
@@ -369,6 +269,7 @@ export default function RegisterPage() {
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
                   required
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter your password"
@@ -389,12 +290,9 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Invisible reCAPTCHA mount */}
-            <div id="recaptcha-container-register" />
-
             <button
               type="submit"
-              disabled={registering || !otpVerified}
+              disabled={registering}
               className="btn-primary mt-2 w-full py-3.5 text-base"
             >
               {registering ? (

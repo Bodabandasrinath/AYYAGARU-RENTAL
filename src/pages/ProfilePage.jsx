@@ -229,9 +229,10 @@ export default function ProfilePage() {
                   </label>
                 </div>
                 <h2 className="mt-4 font-display text-xl font-extrabold">
-                  {profile?.fullName || 'Update Your Name'}
+                  {profile?.fullName || user?.displayName || 'Update Your Name'}
                 </h2>
-                <p className="text-sm text-navy-200">{profile?.phoneNumber || user?.phoneNumber}</p>
+                <p className="text-sm text-navy-200">{profile?.email || user?.email}</p>
+                <p className="text-xs text-navy-300">{profile?.phoneNumber || user?.phoneNumber}</p>
                 <div className="mt-3">
                   <StatusBadge status={docStatus} />
                 </div>

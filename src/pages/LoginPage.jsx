@@ -1,73 +1,44 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
-  RecaptchaVerifier,
+  sendPasswordResetEmail,
   setPersistence,
-  signInWithCustomToken,
-  signInWithPhoneNumber,
-  signOut,
+  signInWithEmailAndPassword,
 } from 'firebase/auth';
-import { Phone, KeyRound, Eye, EyeOff, Loader2, AlertCircle, X, Bike } from 'lucide-react';
+import { Mail, KeyRound, Eye, EyeOff, Loader2, AlertCircle, X, Bike, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
-import {
-  callLoginWithPhoneAndPassword,
-  callResetPasswordWithPhoneOtp,
-} from '../firebase/services';
-import {
-  INDIAN_PHONE_REGEX,
-  STRONG_PASSWORD_REGEX,
-  normalizeIndianPhone,
-} from '../utils/constants';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from || '/profile';
 
-  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Forgot Password modal state (Real Firebase Phone OTP)
+  // Forgot Password modal state (Firebase Password Reset Email)
   const [showResetModal, setShowResetModal] = useState(false);
-  const [resetPhone, setResetPhone] = useState('');
-  const [resetOtp, setResetOtp] = useState('');
-  const [resetOtpSent, setResetOtpSent] = useState(false);
-  const [resetOtpVerified, setResetOtpVerified] = useState(false);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState('');
-  const recaptchaRef = useRef(null);
-  const confirmationRef = useRef(null);
-
-  const clearResetRecaptcha = () => {
-    if (recaptchaRef.current) {
-      try {
-        recaptchaRef.current.clear();
-      } catch {
-        // ignore cleanup error
-      }
-      recaptchaRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    return () => clearResetRecaptcha();
-  }, []);
+  const [resetSent, setResetSent] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
-    const cleanPhone = normalizeIndianPhone(phone);
-    if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
-      setError('Please enter a valid 10-digit Indian mobile number.');
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
     if (!password) {
@@ -85,104 +56,48 @@ export default function LoginPage() {
         auth,
         rememberMe ? browserLocalPersistence : browserSessionPersistence
       );
-      const { customToken } = await callLoginWithPhoneAndPassword({
-        phoneNumber: cleanPhone,
-        password,
-      });
-      await signInWithCustomToken(auth, customToken);
+      await signInWithEmailAndPassword(auth, cleanEmail, password);
       toast.success('Welcome back to AYYAGARU RENTAL!');
       navigate(from, { replace: true });
     } catch (err) {
       console.error(err);
-      setError(getFriendlyFirebaseError(err, 'Invalid phone number or password.'));
+      setError(getFriendlyFirebaseError(err, 'Invalid email or password.'));
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSendResetOtp = async () => {
-    setResetError('');
-    const clean = normalizeIndianPhone(resetPhone);
-    if (!INDIAN_PHONE_REGEX.test(clean)) {
-      setResetError('Enter a valid 10-digit Indian mobile number.');
-      return;
-    }
-    if (!isFirebaseConfigured || !auth) {
-      setResetError('Firebase is not configured yet.');
-      return;
-    }
-    setResetBusy(true);
-    try {
-      if (!recaptchaRef.current) {
-        recaptchaRef.current = new RecaptchaVerifier(auth, 'recaptcha-container-reset', {
-          size: 'invisible',
-        });
-      }
-      const conf = await signInWithPhoneNumber(auth, `+91${clean}`, recaptchaRef.current);
-      confirmationRef.current = conf;
-      setResetOtpSent(true);
-      toast.success('OTP sent for password reset.');
-    } catch (err) {
-      setResetError(getFriendlyFirebaseError(err, 'Could not send OTP.'));
-      clearResetRecaptcha();
-    } finally {
-      setResetBusy(false);
-    }
-  };
-
-  const handleVerifyResetOtp = async () => {
-    setResetError('');
-    if (!confirmationRef.current || !/^\d{6}$/.test(resetOtp)) {
-      setResetError('Enter the 6-digit OTP.');
-      return;
-    }
-    setResetBusy(true);
-    try {
-      await confirmationRef.current.confirm(resetOtp);
-      setResetOtpVerified(true);
-      toast.success('OTP verified. Set your new password.');
-    } catch (err) {
-      setResetError(getFriendlyFirebaseError(err, 'Invalid or expired OTP.'));
-    } finally {
-      setResetBusy(false);
     }
   };
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
     setResetError('');
-    if (!STRONG_PASSWORD_REGEX.test(newPassword)) {
-      setResetError('Password must be 8+ chars with uppercase, lowercase, number, and symbol.');
+    const cleanEmail = resetEmail.trim().toLowerCase();
+
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      setResetError('Please enter a valid email address.');
       return;
     }
-    if (newPassword !== confirmNewPassword) {
-      setResetError('Passwords do not match.');
+    if (!isFirebaseConfigured || !auth) {
+      setResetError('Firebase is not configured yet.');
       return;
     }
+
     setResetBusy(true);
     try {
-      await callResetPasswordWithPhoneOtp({
-        phoneNumber: normalizeIndianPhone(resetPhone),
-        newPassword,
-        confirmPassword: confirmNewPassword,
-      });
-      if (auth?.currentUser) {
-        await signOut(auth);
-      }
-      clearResetRecaptcha();
-      confirmationRef.current = null;
-      toast.success('Password reset successfully! Please log in with your new password.');
-      setShowResetModal(false);
-      setResetOtpSent(false);
-      setResetOtpVerified(false);
-      setResetOtp('');
-      setNewPassword('');
-      setConfirmNewPassword('');
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetSent(true);
+      toast.success('Password reset link sent to your email.');
     } catch (err) {
-      setResetError(getFriendlyFirebaseError(err, 'Could not reset password.'));
+      setResetError(getFriendlyFirebaseError(err, 'Could not send password reset email.'));
     } finally {
       setResetBusy(false);
     }
+  };
+
+  const openResetModal = () => {
+    setResetEmail(email.trim());
+    setResetError('');
+    setResetSent(false);
+    setShowResetModal(true);
   };
 
   return (
@@ -196,7 +111,7 @@ export default function LoginPage() {
             Customer Login
           </h1>
           <p className="mt-1 text-sm text-navy-500">
-            Access your profile, bookings & AYYAGARU REWARDS.
+            Sign in with your email to access bookings & AYYAGARU REWARDS.
           </p>
         </div>
 
@@ -210,18 +125,18 @@ export default function LoginPage() {
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-navy-700">
-              Phone Number
+              Email Address
             </label>
             <div className="relative">
-              <Phone className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
+              <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
               <input
-                type="tel"
+                type="email"
                 required
-                value={phone}
-                onChange={(e) => setPhone(normalizeIndianPhone(e.target.value))}
-                placeholder="10-digit mobile number"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
                 className="input-field pl-10"
-                maxLength={10}
               />
             </div>
           </div>
@@ -235,6 +150,7 @@ export default function LoginPage() {
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
@@ -263,7 +179,7 @@ export default function LoginPage() {
             </label>
             <button
               type="button"
-              onClick={() => setShowResetModal(true)}
+              onClick={openResetModal}
               className="font-bold text-navy-900 hover:underline"
             >
               Forgot Password?
@@ -296,96 +212,69 @@ export default function LoginPage() {
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-xl font-extrabold text-navy-900">
-                Reset Password via OTP
+                Reset Password
               </h2>
               <button
                 type="button"
-                onClick={() => {
-                  clearResetRecaptcha();
-                  setShowResetModal(false);
-                }}
+                onClick={() => setShowResetModal(false)}
                 className="rounded-full p-1.5 text-navy-400 hover:bg-navy-100 hover:text-navy-900"
+                aria-label="Close modal"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
             <p className="mt-1 text-xs text-navy-500">
-              Verify your registered mobile number with Firebase OTP to set a new password.
+              Enter your registered email address and Firebase will send you a password reset link.
             </p>
 
             {resetError && (
-              <div className="mt-3 rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">
-                {resetError}
+              <div className="mt-3 flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{resetError}</span>
               </div>
             )}
 
-            <form onSubmit={handleResetPassword} className="mt-4 space-y-3">
-              <div className="flex gap-2">
-                <input
-                  type="tel"
-                  disabled={resetOtpVerified}
-                  value={resetPhone}
-                  onChange={(e) => setResetPhone(normalizeIndianPhone(e.target.value))}
-                  placeholder="10-digit mobile number"
-                  className="input-field flex-1"
-                  maxLength={10}
-                />
+            {resetSent ? (
+              <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center">
+                <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" />
+                <p className="mt-2 text-sm font-bold text-emerald-900">Reset Email Sent!</p>
+                <p className="mt-1 text-xs text-emerald-700">
+                  Check your inbox (and spam folder) at <strong>{resetEmail.trim()}</strong> to set
+                  a new password.
+                </p>
                 <button
                   type="button"
-                  disabled={resetBusy || resetOtpVerified}
-                  onClick={handleSendResetOtp}
-                  className="btn-navy shrink-0 px-4 text-xs"
+                  onClick={() => setShowResetModal(false)}
+                  className="btn-navy mt-4 w-full py-2.5 text-xs"
                 >
-                  {resetOtpVerified ? 'Verified' : 'Send OTP'}
+                  Back to Login
                 </button>
               </div>
-
-              {resetOtpSent && !resetOtpVerified && (
-                <div className="flex gap-2">
+            ) : (
+              <form onSubmit={handleResetPassword} className="mt-4 space-y-3">
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
                   <input
-                    type="text"
-                    maxLength={6}
-                    value={resetOtp}
-                    onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))}
-                    placeholder="6-digit OTP"
-                    className="input-field flex-1 text-center font-mono font-bold tracking-widest"
+                    type="email"
+                    required
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="input-field pl-10"
                   />
-                  <button
-                    type="button"
-                    disabled={resetBusy}
-                    onClick={handleVerifyResetOtp}
-                    className="btn-primary shrink-0 px-4 text-xs"
-                  >
-                    Verify
-                  </button>
                 </div>
-              )}
-
-              {resetOtpVerified && (
-                <>
-                  <input
-                    type="password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New strong password"
-                    className="input-field"
-                  />
-                  <input
-                    type="password"
-                    required
-                    value={confirmNewPassword}
-                    onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    placeholder="Confirm new password"
-                    className="input-field"
-                  />
-                  <button type="submit" disabled={resetBusy} className="btn-primary w-full py-3">
-                    {resetBusy ? 'Updating...' : 'Save New Password'}
-                  </button>
-                </>
-              )}
-              <div id="recaptcha-container-reset" />
-            </form>
+                <button type="submit" disabled={resetBusy} className="btn-primary w-full py-3">
+                  {resetBusy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Sending Link...
+                    </>
+                  ) : (
+                    'Send Reset Link'
+                  )}
+                </button>
+              </form>
+            )}
           </div>
         </div>
       )}
