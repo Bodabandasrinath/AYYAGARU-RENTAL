@@ -84,19 +84,36 @@ export async function uploadPrivateCustomerDoc(customerId, docType, file) {
   if (file.size > 5 * 1024 * 1024) {
     throw new Error('File must be smaller than 5 MB.');
   }
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+  const allowedTypes =
+    docType === 'profile-photo'
+      ? ['image/jpeg', 'image/png', 'image/webp']
+      : ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
   if (!allowedTypes.includes(file.type)) {
-    throw new Error('Only JPG, PNG, WebP images or PDF files are allowed.');
+    throw new Error(
+      docType === 'profile-photo'
+        ? 'Profile photo must be a JPG, PNG, or WebP image.'
+        : 'Only JPG, PNG, WebP images or PDF files are allowed.'
+    );
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const safePath = `customer-docs/${customerId}/${docType}-${Date.now()}.${ext}`;
+  const mimeExtMap = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'application/pdf': 'pdf',
+  };
+  const safeExt = mimeExtMap[file.type] || 'jpg';
+  const safeDocType = ['profile-photo', 'id-proof', 'college-id'].includes(docType)
+    ? docType
+    : 'id-proof';
+  const safePath = `customer-docs/${customerId}/${safeDocType}-${Date.now()}.${safeExt}`;
   const storageRef = ref(storage, safePath);
   await uploadBytes(storageRef, file, {
     contentType: file.type,
     customMetadata: {
       ownerId: customerId,
-      docType,
+      docType: safeDocType,
       uploadedAt: new Date().toISOString(),
     },
   });

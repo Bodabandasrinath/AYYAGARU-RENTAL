@@ -14,7 +14,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { auth, isFirebaseConfigured } from '../firebase/config';
+import { auth, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import { callRegisterWithPhoneAndPassword } from '../firebase/services';
 import {
   INDIAN_PHONE_REGEX,
@@ -87,7 +87,12 @@ export default function RegisterPage() {
       toast.success(`OTP sent to +91 ${cleanPhone}`);
     } catch (err) {
       console.error(err);
-      setError(err.message || 'Failed to send OTP. Check Firebase Phone Auth settings and try again.');
+      setError(
+        getFriendlyFirebaseError(
+          err,
+          'Failed to send OTP. Check Firebase Phone Auth settings and try again.'
+        )
+      );
       if (recaptchaRef.current) {
         try {
           recaptchaRef.current.clear();
@@ -119,7 +124,12 @@ export default function RegisterPage() {
       toast.success('Mobile number verified successfully!');
     } catch (err) {
       console.error(err);
-      setError('Invalid or expired OTP. Please check the code and try again.');
+      setError(
+        getFriendlyFirebaseError(
+          err,
+          'Invalid or expired OTP. Please check the code and try again.'
+        )
+      );
     } finally {
       setVerifyingOtp(false);
     }
@@ -130,6 +140,10 @@ export default function RegisterPage() {
     setError('');
 
     const cleanPhone = normalizeIndianPhone(phone);
+    if (fullName.trim().length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
+      return;
+    }
     if (!otpVerified) {
       setError('Please verify your phone number with OTP before registering.');
       return;
@@ -153,11 +167,14 @@ export default function RegisterPage() {
         password,
         confirmPassword,
       });
+      if (auth?.currentUser) {
+        await auth.currentUser.getIdToken(true);
+      }
       toast.success('Registration complete! Welcome to AYYAGARU RENTAL.');
       navigate('/profile');
     } catch (err) {
       console.error(err);
-      setError(err.message || 'Unable to complete registration.');
+      setError(getFriendlyFirebaseError(err, 'Unable to complete registration.'));
     } finally {
       setRegistering(false);
     }
@@ -224,6 +241,8 @@ export default function RegisterPage() {
                 <User className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" />
                 <input
                   type="text"
+                  required
+                  minLength={2}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Enter your full name"

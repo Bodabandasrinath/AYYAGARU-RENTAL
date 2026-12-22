@@ -29,9 +29,12 @@ service firebase.storage {
     // PRIVATE Customer Identity Documents & Profile Photos
     // NEVER publicly readable. Accessible only by owning customer or authorized admins
     // (or via short-lived signed URLs issued by Cloud Functions).
-    match /customer-docs/{customerId}/{allPaths=**} {
+    match /customer-docs/{customerId}/{fileName} {
       allow read: if isOwner(customerId) || isAdmin();
-      allow write: if isOwner(customerId) && isValidImageOrPdf();
+      allow write: if isOwner(customerId) && (
+        (fileName.matches('^profile-photo-.*') && isValidImage())
+        || (fileName.matches('^(id-proof|college-id)-.*') && isValidImageOrPdf())
+      );
       allow delete: if isOwner(customerId) || isAdmin();
     }
 

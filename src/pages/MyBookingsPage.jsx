@@ -4,7 +4,7 @@ import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { CalendarDays, Clock, Gift, XCircle, Loader2, Bike, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
-import { db, isFirebaseConfigured } from '../firebase/config';
+import { db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import { callCancelBooking } from '../firebase/services';
 import { formatDateOnly, formatDurationMinutes, formatINR } from '../utils/constants';
 import StatusBadge from '../components/StatusBadge';
@@ -13,6 +13,7 @@ export default function MyBookingsPage() {
   const { user } = useAuth();
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [cancellingId, setCancellingId] = useState('');
 
   useEffect(() => {
@@ -29,9 +30,14 @@ export default function MyBookingsPage() {
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
         setBookings(list);
+        setLoadError('');
         setLoading(false);
       },
-      () => setLoading(false)
+      (err) => {
+        console.error('Bookings listener error:', err);
+        setLoadError(getFriendlyFirebaseError(err, 'Unable to load your bookings.'));
+        setLoading(false);
+      }
     );
 
     return () => unsub();
@@ -81,7 +87,7 @@ export default function MyBookingsPage() {
       await callCancelBooking({ bookingId, reason: 'Cancelled by customer from My Bookings' });
       toast.success('Booking cancelled successfully.');
     } catch (err) {
-      toast.error(err.message || 'Unable to cancel booking.');
+      toast.error(getFriendlyFirebaseError(err, 'Unable to cancel booking.'));
     } finally {
       setCancellingId('');
     }
@@ -113,6 +119,12 @@ export default function MyBookingsPage() {
             New Booking
           </Link>
         </div>
+
+        {loadError && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-800">
+            {loadError}
+          </div>
+        )}
 
         {bookings.length === 0 ? (
           <div className="card-surface p-12 text-center">
@@ -197,6 +209,12 @@ export default function MyBookingsPage() {
                           </div>
                         </div>
                       </div>
+
+                      {(b.cancellationReason || b.adminNote) && (
+                        <div className="mt-3 rounded-xl bg-rose-50/70 px-3 py-2 text-xs text-rose-800">
+                          <strong>Note:</strong> {b.adminNote || b.cancellationReason}
+                        </div>
+                      )}
 
                       {['Pending', 'Confirmed'].includes(b.bookingStatus) && (
                         <div className="mt-4 flex justify-end border-t border-navy-100 pt-3">

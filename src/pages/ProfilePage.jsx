@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
-import { db, isFirebaseConfigured } from '../firebase/config';
+import { db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import { callGetSignedDocumentUrl, uploadPrivateCustomerDoc } from '../firebase/services';
 import StatusBadge from '../components/StatusBadge';
 import LoyaltyCard from '../components/LoyaltyCard';
@@ -62,19 +62,30 @@ export default function ProfilePage() {
   useEffect(() => {
     if (!isFirebaseConfigured || !db || !user) return;
     const q = query(collection(db, 'rewardHistory'), where('customerId', '==', user.uid));
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => (b.earnedAt?.toMillis?.() || 0) - (a.earnedAt?.toMillis?.() || 0));
-      setRewardHistory(list);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.earnedAt?.toMillis?.() || 0) - (a.earnedAt?.toMillis?.() || 0));
+        setRewardHistory(list);
+      },
+      (err) => {
+        console.error('Reward history listener error:', err);
+        toast.error(getFriendlyFirebaseError(err, 'Unable to load loyalty history.'));
+      }
+    );
     return () => unsub();
   }, [user]);
 
   const handleSaveName = async (e) => {
     e.preventDefault();
-    if (!user || !fullName.trim()) {
-      toast.error('Please enter your full name.');
+    if (!isFirebaseConfigured || !db) {
+      toast.error('Firebase is not configured yet.');
+      return;
+    }
+    if (!user || fullName.trim().length < 2) {
+      toast.error('Please enter your full name (at least 2 characters).');
       return;
     }
     setSavingName(true);
@@ -85,28 +96,36 @@ export default function ProfilePage() {
       });
       toast.success('Profile name updated.');
     } catch (err) {
-      toast.error(err.message || 'Could not update profile.');
+      toast.error(getFriendlyFirebaseError(err, 'Could not update profile.'));
     } finally {
       setSavingName(false);
     }
   };
 
-  const handleFileUpload = async (docType, dbField, file) => {
+  const handleFileUpload = async (docType, dbField, file, inputEl = null) => {
+    if (inputEl) inputEl.value = '';
     if (!user || !file) return;
+    if (!isFirebaseConfigured || !db) {
+      toast.error('Firebase is not configured yet.');
+      return;
+    }
     if ((docType === 'id-proof' || docType === 'college-id') && !consentAccepted) {
       toast.error('Please accept the personal document consent checkbox first.');
       return;
+    }
+    if (
+      (docType === 'id-proof' || docType === 'college-id') &&
+      profile?.documentStatus === 'Approved'
+    ) {
+      const ok = window.confirm(
+        'Replacing an approved identity document will reset your status to Pending for admin re-verification. Continue?'
+      );
+      if (!ok) return;
     }
 
     setUploadingField(docType);
     try {
       const storagePath = await uploadPrivateCustomerDoc(user.uid, docType, file);
-      const nextStatus =
-        docType === 'profile-photo'
-          ? profile?.documentStatus || 'Not Uploaded'
-          : profile?.documentStatus === 'Approved'
-          ? 'Approved'
-          : 'Pending';
 
       const updates = {
         [dbField]: storagePath,
@@ -115,15 +134,18 @@ export default function ProfilePage() {
       if (docType !== 'profile-photo') {
         updates.consentAccepted = true;
         updates.consentTimestamp = serverTimestamp();
-        if (profile?.documentStatus !== 'Approved') {
-          updates.documentStatus = nextStatus;
-        }
+        updates.documentStatus = 'Pending';
+        updates.rejectionReason = '';
       }
 
       await updateDoc(doc(db, 'customers', user.uid), updates);
-      toast.success('Uploaded securely to private storage!');
+      toast.success(
+        docType === 'profile-photo'
+          ? 'Profile photo uploaded securely!'
+          : 'Document uploaded securely! Submitted for admin verification.'
+      );
     } catch (err) {
-      toast.error(err.message || 'Upload failed.');
+      toast.error(getFriendlyFirebaseError(err, 'Upload failed.'));
     } finally {
       setUploadingField('');
     }
@@ -135,7 +157,7 @@ export default function ProfilePage() {
       const signedUrl = await callGetSignedDocumentUrl(path);
       window.open(signedUrl, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      toast.error(err.message || 'Unable to generate secure preview link.');
+      toast.error(getFriendlyFirebaseError(err, 'Unable to generate secure preview link.'));
     }
   };
 
@@ -193,10 +215,15 @@ export default function ProfilePage() {
                     )}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       className="hidden"
                       onChange={(e) =>
-                        handleFileUpload('profile-photo', 'profilePhotoPath', e.target.files?.[0])
+                        handleFileUpload(
+                          'profile-photo',
+                          'profilePhotoPath',
+                          e.target.files?.[0],
+                          e.target
+                        )
                       }
                     />
                   </label>
@@ -320,7 +347,7 @@ export default function ProfilePage() {
                         accept="image/*,application/pdf"
                         className="hidden"
                         onChange={(e) =>
-                          handleFileUpload('id-proof', 'idProofPath', e.target.files?.[0])
+                          handleFileUpload('id-proof', 'idProofPath', e.target.files?.[0], e.target)
                         }
                       />
                     </label>
@@ -362,7 +389,12 @@ export default function ProfilePage() {
                         accept="image/*,application/pdf"
                         className="hidden"
                         onChange={(e) =>
-                          handleFileUpload('college-id', 'collegeIdPath', e.target.files?.[0])
+                          handleFileUpload(
+                            'college-id',
+                            'collegeIdPath',
+                            e.target.files?.[0],
+                            e.target
+                          )
                         }
                       />
                     </label>

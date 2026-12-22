@@ -4,7 +4,7 @@ import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { ShieldCheck, Mail, KeyRound, Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { auth, db, isFirebaseConfigured } from '../firebase/config';
+import { auth, db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
@@ -36,7 +36,7 @@ export default function AdminLoginPage() {
       toast.success('Welcome to AYYAGARU RENTAL Admin Portal');
       navigate('/admin', { replace: true });
     } catch (err) {
-      setError(err.message || 'Invalid administrator credentials.');
+      setError(getFriendlyFirebaseError(err, 'Invalid administrator credentials.'));
     } finally {
       setLoading(false);
     }

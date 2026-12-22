@@ -49,4 +49,43 @@ if (isFirebaseConfigured) {
   }
 }
 
+export function getFriendlyFirebaseError(err, fallback = 'Something went wrong. Please try again.') {
+  const code = err?.code || '';
+  const map = {
+    'auth/invalid-phone-number': 'Please enter a valid 10-digit Indian mobile number.',
+    'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+    'auth/invalid-verification-code': 'Invalid OTP entered. Please check the 6-digit SMS code.',
+    'auth/code-expired': 'This OTP has expired. Please request a new OTP.',
+    'auth/session-expired': 'OTP session expired. Please request a new OTP.',
+    'auth/captcha-check-failed': 'reCAPTCHA verification failed. Please reload and try again.',
+    'auth/quota-exceeded': 'SMS OTP quota exceeded temporarily. Please try again later.',
+    'auth/billing-not-enabled': 'Firebase Phone Auth requires the Blaze plan enabled on your Firebase project.',
+    'auth/operation-not-allowed': 'This sign-in method is not enabled in Firebase Authentication Console.',
+    'auth/unauthorized-domain': 'This domain is not authorized in Firebase Authentication Settings.',
+    'auth/invalid-credential': 'Invalid email/phone or password.',
+    'auth/wrong-password': 'Invalid email or password.',
+    'auth/user-not-found': 'No account found with those credentials.',
+    'auth/user-disabled': 'This account has been disabled. Please contact support.',
+    'auth/network-request-failed': 'Network error. Please check your internet connection.',
+    'storage/unauthorized': 'You do not have permission to access or upload this file.',
+    'storage/canceled': 'Upload was cancelled.',
+    'storage/retry-limit-exceeded': 'Upload timed out. Please try again on a stable connection.',
+    'storage/invalid-format': 'Unsupported file format.',
+    'permission-denied': 'You do not have permission to perform this action.',
+    'functions/permission-denied': err?.message || 'Permission denied.',
+    'functions/unauthenticated': err?.message || 'Please sign in first.',
+    'functions/failed-precondition': err?.message || 'Action requirements are not met yet.',
+    'functions/already-exists': err?.message || 'This record or slot already exists.',
+    'functions/resource-exhausted': err?.message || 'Too many attempts. Please try again later.',
+    'functions/not-found': err?.message || 'Requested resource or Cloud Function was not found.',
+    'functions/invalid-argument': err?.message || 'Please check the entered details and try again.',
+    'functions/deadline-exceeded': err?.message || 'Session expired. Please try again.',
+  };
+  if (map[code]) return map[code];
+  if (typeof err?.message === 'string' && err.message.trim()) {
+    return err.message.replace(/^Firebase:\s*/i, '').trim();
+  }
+  return fallback;
+}
+
 export { app, auth, db, storage, functions };

@@ -41,15 +41,22 @@ service cloud.firestore {
 
       // Customers can update ONLY safe profile fields. They cannot self-approve
       // documentStatus or alter phoneNumber/customerId/createdAt.
+      // Replacing ID Proof or College ID always resets documentStatus to 'Pending'.
       allow update: if (
         isOwner(customerId)
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['fullName', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'updatedAt'])
+            .hasOnly(['fullName', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'rejectionReason', 'updatedAt'])
         && (
-          // Allow keeping existing status OR resetting back to Pending when re-uploading a rejected doc
-          request.resource.data.documentStatus == resource.data.documentStatus
-          || (resource.data.documentStatus in ['Not Uploaded', 'Rejected'] && request.resource.data.documentStatus == 'Pending')
-          || (resource.data.documentStatus == 'Pending' && request.resource.data.documentStatus == 'Pending')
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasAny(['idProofPath', 'collegeIdPath'])
+            && request.resource.data.documentStatus == 'Pending'
+            && request.resource.data.rejectionReason == ''
+          )
+          || (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['idProofPath', 'collegeIdPath'])
+            && request.resource.data.documentStatus == resource.data.documentStatus
+            && request.resource.data.rejectionReason == resource.data.rejectionReason
+          )
         )
         && request.resource.data.customerId == resource.data.customerId
         && request.resource.data.phoneNumber == resource.data.phoneNumber

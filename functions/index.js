@@ -393,7 +393,17 @@ exports.createBooking = onCall(async (request) => {
       .where('bikeId', '==', bikeId)
       .where('bookingStatus', 'in', ['Pending', 'Confirmed']);
 
-    const existingSnap = await tx.get(existingBookingsQuery);
+    const earnedRewardsQuery = db
+      .collection('rewardHistory')
+      .where('customerId', '==', uid)
+      .where('status', '==', 'earned')
+      .limit(1);
+
+    // IMPORTANT: Firestore transactions require ALL reads before ANY writes.
+    const [existingSnap, earnedSnap] = await Promise.all([
+      tx.get(existingBookingsQuery),
+      rewardApplied ? tx.get(earnedRewardsQuery) : Promise.resolve(null),
+    ]);
     const startMs = startTime.getTime();
     const endMs = endTime.getTime();
 
@@ -458,15 +468,7 @@ exports.createBooking = onCall(async (request) => {
         { merge: true }
       );
 
-      // Update the latest 'earned' rewardHistory record to 'redeemed'
-      const earnedRewardsQuery = db
-        .collection('rewardHistory')
-        .where('customerId', '==', uid)
-        .where('status', '==', 'earned')
-        .limit(1);
-      const earnedSnap = await tx.get(earnedRewardsQuery);
-
-      if (!earnedSnap.empty) {
+      if (earnedSnap && !earnedSnap.empty) {
         tx.update(earnedSnap.docs[0].ref, {
           status: 'redeemed',
           bookingId,
@@ -522,18 +524,39 @@ exports.cancelBooking = onCall(async (request) => {
 
   await db.runTransaction(async (tx) => {
     const bookingRef = db.collection('bookings').doc(bookingId);
-    const bookingSnap = await tx.get(bookingRef);
+    const adminRef = db.collection('admins').doc(uid);
+    const [bookingSnap, adminSnap] = await Promise.all([
+      tx.get(bookingRef),
+      request.auth.token.role === 'admin' ? tx.get(adminRef) : Promise.resolve(null),
+    ]);
     if (!bookingSnap.exists) {
       throw new HttpsError('not-found', 'Booking not found.');
     }
     const booking = bookingSnap.data();
-    const isAdminUser = request.auth.token.role === 'admin';
+    const isAdminUser = request.auth.token.role === 'admin' && Boolean(adminSnap?.exists);
     if (booking.customerId !== uid && !isAdminUser) {
       throw new HttpsError('permission-denied', 'You can only cancel your own bookings.');
     }
     if (!['Pending', 'Confirmed'].includes(booking.bookingStatus)) {
       throw new HttpsError('failed-precondition', 'Only Pending or Confirmed bookings can be cancelled.');
     }
+
+    // Read all loyalty/bike docs BEFORE any writes
+    const bikeRef = db.collection('bikes').doc(booking.bikeId);
+    const loyaltyRef = db.collection('loyalty').doc(booking.customerId);
+    const [bikeSnap, loyaltySnap, historySnap] = await Promise.all([
+      tx.get(bikeRef),
+      booking.rewardApplied ? tx.get(loyaltyRef) : Promise.resolve(null),
+      booking.rewardApplied
+        ? tx.get(
+            db
+              .collection('rewardHistory')
+              .where('bookingId', '==', bookingId)
+              .where('status', '==', 'redeemed')
+              .limit(1)
+          )
+        : Promise.resolve(null),
+    ]);
 
     const serverNow = admin.firestore.FieldValue.serverTimestamp();
     tx.update(bookingRef, {
@@ -543,11 +566,13 @@ exports.cancelBooking = onCall(async (request) => {
       updatedAt: serverNow,
     });
 
+    if (bikeSnap.exists && bikeSnap.data().availabilityStatus === 'Booked') {
+      tx.update(bikeRef, { availabilityStatus: 'Available', updatedAt: serverNow });
+    }
+
     // If a loyalty reward had been applied to this cancelled booking, restore it!
     if (booking.rewardApplied) {
-      const loyaltyRef = db.collection('loyalty').doc(booking.customerId);
-      const loyaltySnap = await tx.get(loyaltyRef);
-      const loyalty = loyaltySnap.exists ? loyaltySnap.data() : {};
+      const loyalty = loyaltySnap?.exists ? loyaltySnap.data() : {};
       tx.set(
         loyaltyRef,
         {
@@ -561,14 +586,7 @@ exports.cancelBooking = onCall(async (request) => {
         { merge: true }
       );
 
-      const historySnap = await tx.get(
-        db
-          .collection('rewardHistory')
-          .where('bookingId', '==', bookingId)
-          .where('status', '==', 'redeemed')
-          .limit(1)
-      );
-      if (!historySnap.empty) {
+      if (historySnap && !historySnap.empty) {
         tx.update(historySnap.docs[0].ref, {
           status: 'earned',
           bookingId: null,
@@ -611,8 +629,28 @@ exports.adminUpdateBookingStatus = onCall(async (request) => {
       updatedAt: serverNow,
     };
 
+    // IMPORTANT: Perform ALL reads BEFORE ANY writes in Firestore transactions.
     const loyaltyRef = db.collection('loyalty').doc(booking.customerId);
-    const loyaltySnap = await tx.get(loyaltyRef);
+    const bikeRef = db.collection('bikes').doc(booking.bikeId);
+    const shouldRestoreReward =
+      ['Rejected', 'Cancelled'].includes(newStatus) &&
+      ['Pending', 'Confirmed'].includes(booking.bookingStatus) &&
+      Boolean(booking.rewardApplied);
+
+    const [loyaltySnap, bikeSnap, hSnap] = await Promise.all([
+      tx.get(loyaltyRef),
+      tx.get(bikeRef),
+      shouldRestoreReward
+        ? tx.get(
+            db
+              .collection('rewardHistory')
+              .where('bookingId', '==', bookingId)
+              .where('status', '==', 'redeemed')
+              .limit(1)
+          )
+        : Promise.resolve(null),
+    ]);
+
     const loyalty = loyaltySnap.exists
       ? loyaltySnap.data()
       : {
@@ -624,19 +662,20 @@ exports.adminUpdateBookingStatus = onCall(async (request) => {
           rewardStatus: 'in_progress',
         };
 
-    // Update bike availability hint if Confirmed or Completed
-    const bikeRef = db.collection('bikes').doc(booking.bikeId);
-    if (newStatus === 'Confirmed') {
+    // Update bike availability hint if Confirmed or Completed/Cancelled/Rejected
+    if (newStatus === 'Confirmed' && bikeSnap.exists) {
       tx.update(bikeRef, { availabilityStatus: 'Booked', updatedAt: serverNow });
-    } else if (['Completed', 'Cancelled', 'Rejected'].includes(newStatus)) {
-      const bikeSnap = await tx.get(bikeRef);
-      if (bikeSnap.exists && bikeSnap.data().availabilityStatus === 'Booked') {
-        tx.update(bikeRef, { availabilityStatus: 'Available', updatedAt: serverNow });
-      }
+    } else if (
+      ['Completed', 'Cancelled', 'Rejected'].includes(newStatus) &&
+      bikeSnap.exists &&
+      bikeSnap.data().availabilityStatus === 'Booked'
+    ) {
+      tx.update(bikeRef, { availabilityStatus: 'Available', updatedAt: serverNow });
     }
 
-    // Rule: Restore reward if admin rejects or cancels a booking that reserved a reward
-    if (['Rejected', 'Cancelled'].includes(newStatus) && booking.rewardApplied && booking.bookingStatus !== newStatus) {
+    // Rule: Restore reward ONLY when transitioning from Pending/Confirmed -> Rejected/Cancelled
+    // (Prevents double-restore or restoring after a Completed ride.)
+    if (shouldRestoreReward) {
       tx.set(
         loyaltyRef,
         {
@@ -649,14 +688,7 @@ exports.adminUpdateBookingStatus = onCall(async (request) => {
         },
         { merge: true }
       );
-      const hSnap = await tx.get(
-        db
-          .collection('rewardHistory')
-          .where('bookingId', '==', bookingId)
-          .where('status', '==', 'redeemed')
-          .limit(1)
-      );
-      if (!hSnap.empty) {
+      if (hSnap && !hSnap.empty) {
         tx.update(hSnap.docs[0].ref, { status: 'earned', bookingId: null, redeemedAt: null });
       }
     }
@@ -739,12 +771,20 @@ exports.adminCorrectLoyalty = onCall(async (request) => {
     );
   }
 
-  const count = Math.max(0, Math.min(6, Number(completedBookings)));
+  const parsedCount = Number(completedBookings);
+  if (!Number.isFinite(parsedCount)) {
+    throw new HttpsError('invalid-argument', 'Completed bookings count must be a valid number.');
+  }
+  const count = Math.max(0, Math.min(6, Math.round(parsedCount)));
   const eligible = Boolean(rewardEligible) || count >= 6;
 
   await db.runTransaction(async (tx) => {
+    const customerRef = db.collection('customers').doc(customerId);
     const loyaltyRef = db.collection('loyalty').doc(customerId);
-    const snap = await tx.get(loyaltyRef);
+    const [customerSnap, snap] = await Promise.all([tx.get(customerRef), tx.get(loyaltyRef)]);
+    if (!customerSnap.exists) {
+      throw new HttpsError('not-found', 'Customer profile not found.');
+    }
     const prev = snap.exists ? snap.data() : {};
     const serverNow = admin.firestore.FieldValue.serverTimestamp();
 
@@ -787,13 +827,23 @@ exports.getSignedDocumentUrl = onCall(async (request) => {
   }
 
   const { storagePath } = request.data || {};
-  if (!storagePath || typeof storagePath !== 'string' || !storagePath.startsWith('customer-docs/')) {
+  const SAFE_DOC_PATH = /^customer-docs\/[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/;
+  if (
+    !storagePath ||
+    typeof storagePath !== 'string' ||
+    storagePath.includes('..') ||
+    !SAFE_DOC_PATH.test(storagePath)
+  ) {
     throw new HttpsError('invalid-argument', 'Invalid document path.');
   }
 
   const pathParts = storagePath.split('/');
   const ownerId = pathParts[1];
-  const isAdminUser = request.auth.token.role === 'admin';
+  let isAdminUser = false;
+  if (request.auth.token.role === 'admin') {
+    const adminDoc = await db.collection('admins').doc(request.auth.uid).get();
+    isAdminUser = adminDoc.exists;
+  }
 
   if (request.auth.uid !== ownerId && !isAdminUser) {
     throw new HttpsError('permission-denied', 'You are not authorized to view this document.');

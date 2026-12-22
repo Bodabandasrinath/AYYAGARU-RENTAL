@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   browserLocalPersistence,
@@ -7,10 +7,11 @@ import {
   setPersistence,
   signInWithCustomToken,
   signInWithPhoneNumber,
+  signOut,
 } from 'firebase/auth';
 import { Phone, KeyRound, Eye, EyeOff, Loader2, AlertCircle, X, Bike } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { auth, isFirebaseConfigured } from '../firebase/config';
+import { auth, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import {
   callLoginWithPhoneAndPassword,
   callResetPasswordWithPhoneOtp,
@@ -46,6 +47,21 @@ export default function LoginPage() {
   const recaptchaRef = useRef(null);
   const confirmationRef = useRef(null);
 
+  const clearResetRecaptcha = () => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear();
+      } catch {
+        // ignore cleanup error
+      }
+      recaptchaRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearResetRecaptcha();
+  }, []);
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
@@ -78,7 +94,7 @@ export default function LoginPage() {
       navigate(from, { replace: true });
     } catch (err) {
       console.error(err);
-      setError(err.message || 'Invalid phone number or password.');
+      setError(getFriendlyFirebaseError(err, 'Invalid phone number or password.'));
     } finally {
       setLoading(false);
     }
@@ -107,7 +123,8 @@ export default function LoginPage() {
       setResetOtpSent(true);
       toast.success('OTP sent for password reset.');
     } catch (err) {
-      setResetError(err.message || 'Could not send OTP.');
+      setResetError(getFriendlyFirebaseError(err, 'Could not send OTP.'));
+      clearResetRecaptcha();
     } finally {
       setResetBusy(false);
     }
@@ -124,8 +141,8 @@ export default function LoginPage() {
       await confirmationRef.current.confirm(resetOtp);
       setResetOtpVerified(true);
       toast.success('OTP verified. Set your new password.');
-    } catch {
-      setResetError('Invalid or expired OTP.');
+    } catch (err) {
+      setResetError(getFriendlyFirebaseError(err, 'Invalid or expired OTP.'));
     } finally {
       setResetBusy(false);
     }
@@ -149,7 +166,12 @@ export default function LoginPage() {
         newPassword,
         confirmPassword: confirmNewPassword,
       });
-      toast.success('Password reset successfully! Please log in.');
+      if (auth?.currentUser) {
+        await signOut(auth);
+      }
+      clearResetRecaptcha();
+      confirmationRef.current = null;
+      toast.success('Password reset successfully! Please log in with your new password.');
       setShowResetModal(false);
       setResetOtpSent(false);
       setResetOtpVerified(false);
@@ -157,7 +179,7 @@ export default function LoginPage() {
       setNewPassword('');
       setConfirmNewPassword('');
     } catch (err) {
-      setResetError(err.message || 'Could not reset password.');
+      setResetError(getFriendlyFirebaseError(err, 'Could not reset password.'));
     } finally {
       setResetBusy(false);
     }
@@ -278,7 +300,10 @@ export default function LoginPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setShowResetModal(false)}
+                onClick={() => {
+                  clearResetRecaptcha();
+                  setShowResetModal(false);
+                }}
                 className="rounded-full p-1.5 text-navy-400 hover:bg-navy-100 hover:text-navy-900"
               >
                 <X className="h-5 w-5" />

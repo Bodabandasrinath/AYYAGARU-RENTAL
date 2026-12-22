@@ -33,7 +33,7 @@ import {
   Edit3,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { db, isFirebaseConfigured } from '../firebase/config';
+import { db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
 import { useAuth } from '../context/AuthContext';
 import {
   callAdminCorrectLoyalty,
@@ -74,6 +74,7 @@ export default function AdminDashboardPage() {
   const [enquiries, setEnquiries] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [busyId, setBusyId] = useState('');
+  const [dataError, setDataError] = useState('');
 
   // Bike form state
   const [newBikeLabel, setNewBikeLabel] = useState('');
@@ -91,50 +92,76 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     if (!isFirebaseConfigured || !db) return;
 
+    const handleSnapErr = (label) => (err) => {
+      console.error(`Admin ${label} listener error:`, err);
+      setDataError(getFriendlyFirebaseError(err, `Failed to load ${label}.`));
+    };
+
     const unsubs = [
-      onSnapshot(collection(db, 'customers'), (s) =>
-        setCustomers(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+      onSnapshot(
+        collection(db, 'customers'),
+        (s) => setCustomers(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        handleSnapErr('customers')
       ),
-      onSnapshot(collection(db, 'bikes'), (s) =>
-        setBikes(s.docs.map((d) => ({ id: d.id, vehicleName: 'ACTIVA', ...d.data() })))
+      onSnapshot(
+        collection(db, 'bikes'),
+        (s) => setBikes(s.docs.map((d) => ({ id: d.id, vehicleName: 'ACTIVA', ...d.data() }))),
+        handleSnapErr('bikes')
       ),
-      onSnapshot(collection(db, 'bookings'), (s) =>
-        setBookings(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-        )
+      onSnapshot(
+        collection(db, 'bookings'),
+        (s) =>
+          setBookings(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+          ),
+        handleSnapErr('bookings')
       ),
-      onSnapshot(collection(db, 'rentalPackages'), (s) =>
-        setPackages(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
-        )
+      onSnapshot(
+        collection(db, 'rentalPackages'),
+        (s) =>
+          setPackages(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+          ),
+        handleSnapErr('packages')
       ),
-      onSnapshot(collection(db, 'loyalty'), (s) =>
-        setLoyaltyRecords(s.docs.map((d) => ({ id: d.id, ...d.data() })))
+      onSnapshot(
+        collection(db, 'loyalty'),
+        (s) => setLoyaltyRecords(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        handleSnapErr('loyalty')
       ),
-      onSnapshot(collection(db, 'rewardHistory'), (s) =>
-        setRewardHistory(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (b.earnedAt?.toMillis?.() || 0) - (a.earnedAt?.toMillis?.() || 0))
-        )
+      onSnapshot(
+        collection(db, 'rewardHistory'),
+        (s) =>
+          setRewardHistory(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (b.earnedAt?.toMillis?.() || 0) - (a.earnedAt?.toMillis?.() || 0))
+          ),
+        handleSnapErr('reward history')
       ),
-      onSnapshot(collection(db, 'enquiries'), (s) =>
-        setEnquiries(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-        )
+      onSnapshot(
+        collection(db, 'enquiries'),
+        (s) =>
+          setEnquiries(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+          ),
+        handleSnapErr('enquiries')
       ),
-      onSnapshot(collection(db, 'loyaltyAuditLogs'), (s) =>
-        setAuditLogs(
-          s.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-        )
+      onSnapshot(
+        collection(db, 'loyaltyAuditLogs'),
+        (s) =>
+          setAuditLogs(
+            s.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+          ),
+        handleSnapErr('audit logs')
       ),
     ];
 
@@ -438,6 +465,11 @@ export default function AdminDashboardPage() {
         </div>
 
         <div className="p-4 sm:p-6 lg:p-8">
+          {dataError && (
+            <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+              {dataError}
+            </div>
+          )}
           {/* ============ OVERVIEW ============ */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
@@ -634,7 +666,14 @@ export default function AdminDashboardPage() {
 
                       <select
                         value={bike.availabilityStatus || 'Available'}
-                        onChange={(e) => updateBikeRecord(bike.id, { availabilityStatus: e.target.value })}
+                        onChange={async (e) => {
+                          try {
+                            await updateBikeRecord(bike.id, { availabilityStatus: e.target.value });
+                            toast.success('Availability updated.');
+                          } catch (err) {
+                            toast.error(getFriendlyFirebaseError(err, 'Failed to update status.'));
+                          }
+                        }}
                         className="input-field py-2 text-xs"
                       >
                         <option value="Available">Available</option>
@@ -660,8 +699,14 @@ export default function AdminDashboardPage() {
                         </label>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm('Delete this ACTIVA record?')) deleteBikeRecord(bike.id);
+                          onClick={async () => {
+                            if (!window.confirm('Delete this ACTIVA record?')) return;
+                            try {
+                              await deleteBikeRecord(bike.id);
+                              toast.success('ACTIVA record deleted.');
+                            } catch (err) {
+                              toast.error(getFriendlyFirebaseError(err, 'Failed to delete record.'));
+                            }
                           }}
                           className="rounded-full border border-rose-200 bg-rose-50 p-2 text-rose-600 hover:bg-rose-100"
                         >

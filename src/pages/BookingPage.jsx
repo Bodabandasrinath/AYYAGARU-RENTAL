@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Bike,
@@ -15,6 +15,7 @@ import {
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
+import { getFriendlyFirebaseError } from '../firebase/config';
 import { callCreateBooking } from '../firebase/services';
 import { formatDurationMinutes, formatINR, formatDateOnly } from '../utils/constants';
 import StatusBadge from '../components/StatusBadge';
@@ -22,15 +23,31 @@ import StatusBadge from '../components/StatusBadge';
 export default function BookingPage() {
   const [searchParams] = useSearchParams();
   const { profile, loyalty } = useAuth();
-  const { bikes, packages } = useData();
+  const { bikes, packages, dataLoading } = useData();
 
   const initialBikeId = searchParams.get('bikeId') || '';
   const initialPackageId = searchParams.get('packageId') || '';
 
-  const activePackages = packages.filter((p) => p.isActive !== false);
-  const availableBikes = bikes.filter((b) => b.availabilityStatus !== 'Under Maintenance' && b.availabilityStatus !== 'Unavailable');
+  const activePackages = useMemo(() => packages.filter((p) => p.isActive !== false), [packages]);
+  const availableBikes = useMemo(
+    () =>
+      bikes.filter(
+        (b) =>
+          b.availabilityStatus !== 'Under Maintenance' && b.availabilityStatus !== 'Unavailable'
+      ),
+    [bikes]
+  );
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = useMemo(() => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  }, []);
 
   const [selectedBikeId, setSelectedBikeId] = useState(
     initialBikeId || availableBikes[0]?.bikeId || ''
@@ -38,6 +55,21 @@ export default function BookingPage() {
   const [selectedPackageId, setSelectedPackageId] = useState(
     initialPackageId || activePackages[0]?.packageId || ''
   );
+
+  useEffect(() => {
+    if (availableBikes.length && !availableBikes.some((b) => b.bikeId === selectedBikeId)) {
+      setSelectedBikeId(availableBikes[0].bikeId);
+    }
+  }, [availableBikes, selectedBikeId]);
+
+  useEffect(() => {
+    if (
+      activePackages.length &&
+      !activePackages.some((p) => p.packageId === selectedPackageId)
+    ) {
+      setSelectedPackageId(activePackages[0].packageId);
+    }
+  }, [activePackages, selectedPackageId]);
   const [pickupDate, setPickupDate] = useState(todayStr);
   const [pickupTime, setPickupTime] = useState('10:00');
   const [claimReward, setClaimReward] = useState(true);
@@ -88,11 +120,19 @@ export default function BookingPage() {
       setConfirmedBooking(res.booking);
       toast.success(`Booking confirmed! ID: ${res.booking.bookingId}`);
     } catch (err) {
-      toast.error(err.message || 'Unable to complete booking.');
+      toast.error(getFriendlyFirebaseError(err, 'Unable to complete booking.'));
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (dataLoading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-navy-900" />
+      </div>
+    );
+  }
 
   if (confirmedBooking) {
     return (
