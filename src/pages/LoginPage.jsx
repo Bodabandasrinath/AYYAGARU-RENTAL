@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { useNavigate } from 'react-router-dom';
+import {
+  browserLocalPersistence,
+  GoogleAuthProvider,
+  setPersistence,
+  signInWithPopup,
+} from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db, getFriendlyFirebaseError, isFirebaseConfigured } from '../firebase/config';
@@ -47,41 +52,45 @@ function BrandMark() {
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const from = location.state?.from || '/profile';
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const missingFirebaseConfig = !isFirebaseConfigured || !auth || !db;
+
   const handleGoogleSignIn = async () => {
     setError('');
-    if (!isFirebaseConfigured || !auth || !db) {
-      setError('Firebase is not configured yet. Please add your real Firebase config to .env.');
+    if (missingFirebaseConfig) {
+      setError(
+        'Firebase configuration is missing. Please add your actual VITE_FIREBASE_* keys to the .env file and restart the server.'
+      );
       return;
     }
 
     setLoading(true);
     try {
+      await setPersistence(auth, browserLocalPersistence);
+
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
 
       const result = await signInWithPopup(auth, provider);
       const user = result.user;
+
+      const cleanEmail = (user.email || '').trim().toLowerCase();
+      const displayName = (user.displayName || cleanEmail.split('@')[0] || 'Customer').slice(0, 80);
+      const photoURL = user.photoURL || '';
+
       const customerRef = doc(db, 'customers', user.uid);
       const customerSnap = await getDoc(customerRef);
 
       if (!customerSnap.exists()) {
-        const cleanEmail = (user.email || '').trim().toLowerCase();
-        const displayName = (user.displayName || cleanEmail.split('@')[0] || 'Customer').slice(
-          0,
-          80
-        );
-
         await Promise.all([
           setDoc(customerRef, {
             customerId: user.uid,
             fullName: displayName,
             email: cleanEmail,
+            photoURL,
             phoneNumber: '',
             rawPhone: '',
             profilePhotoPath: '',
@@ -105,10 +114,16 @@ export default function LoginPage() {
             lastUpdated: serverTimestamp(),
           }),
         ]);
+      } else {
+        const existing = customerSnap.data();
+        const updates = { updatedAt: serverTimestamp() };
+        if (displayName && !existing.fullName) updates.fullName = displayName;
+        if (photoURL && existing.photoURL !== photoURL) updates.photoURL = photoURL;
+        await updateDoc(customerRef, updates);
       }
 
-      toast.success(`Welcome${user.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}!`);
-      navigate(from, { replace: true });
+      toast.success(`Welcome${displayName ? `, ${displayName.split(' ')[0]}` : ''}!`);
+      navigate('/', { replace: true });
     } catch (err) {
       console.error(err);
       setError(getFriendlyFirebaseError(err, 'Unable to sign in with Google right now.'));
@@ -119,26 +134,30 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-[82vh] items-center justify-center bg-[#FAFAFA] px-4 py-12">
-      <div className="flex w-full max-w-[540px] flex-col items-center rounded-[28px] border border-[#EAEAEA] bg-white px-8 py-14 shadow-[0_4px_24px_rgba(0,0,0,0.03)] sm:px-14 sm:py-16">
+      <div className="flex w-full max-w-[540px] flex-col items-center rounded-[28px] border border-[#EAEAEA] bg-white px-6 py-14 shadow-[0_4px_24px_rgba(0,0,0,0.03)] sm:px-14 sm:py-16">
         <BrandMark />
 
-        {error && (
+        {(missingFirebaseConfig || error) && (
           <div className="mt-8 flex w-full items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-            <span>{error}</span>
+            <span>
+              {missingFirebaseConfig
+                ? 'Firebase configuration is missing. Please add your actual VITE_FIREBASE_* keys to the .env file and restart the dev server.'
+                : error}
+            </span>
           </div>
         )}
 
         <button
           type="button"
-          disabled={loading}
+          disabled={loading || missingFirebaseConfig}
           onClick={handleGoogleSignIn}
-          className="mt-14 flex w-full items-center justify-center gap-3.5 rounded-2xl border border-[#E5E5E5] bg-white px-6 py-4 text-[17px] font-medium text-[#222222] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#D4D4D4] hover:bg-[#FAFAFA] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-14 flex w-full items-center justify-center gap-3.5 rounded-2xl border border-[#E5E5E5] bg-white px-6 py-4 text-base font-medium text-[#222222] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#D4D4D4] hover:bg-[#FAFAFA] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:text-[17px]"
         >
           {loading ? (
             <>
               <Loader2 className="h-5 w-5 animate-spin text-[#444444]" />
-              <span>Connecting to Google...</span>
+              <span>Signing in with Google...</span>
             </>
           ) : (
             <>
@@ -147,18 +166,6 @@ export default function LoginPage() {
             </>
           )}
         </button>
-
-        <p className="mt-14 text-[15px] text-[#8E8E93]">
-          Already have an account?{' '}
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleGoogleSignIn}
-            className="font-medium text-[#111111] transition hover:underline disabled:opacity-60"
-          >
-            Sign in
-          </button>
-        </p>
       </div>
     </div>
   );

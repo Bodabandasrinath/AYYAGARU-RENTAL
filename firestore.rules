@@ -39,7 +39,7 @@ service cloud.firestore {
     match /customers/{customerId} {
       allow read: if isOwner(customerId) || isAdmin();
 
-      // Allow authenticated users to create ONLY their own safe initial profile on signup (Google or Email Auth)
+      // Allow authenticated users to create ONLY their own safe initial profile on signup (Google Auth)
       allow create: if isOwner(customerId)
         && request.resource.data.keys().hasAll(['customerId', 'fullName', 'email', 'phoneNumber', 'documentStatus', 'consentAccepted', 'createdAt', 'updatedAt'])
         && request.resource.data.customerId == request.auth.uid
@@ -48,6 +48,7 @@ service cloud.firestore {
         && request.resource.data.fullName.size() <= 80
         && request.resource.data.email is string
         && request.resource.data.email == request.auth.token.email
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string)
         && request.resource.data.phoneNumber is string
         && (
           request.resource.data.phoneNumber == ''
@@ -64,7 +65,7 @@ service cloud.firestore {
       allow update: if (
         isOwner(customerId)
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['fullName', 'phoneNumber', 'rawPhone', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'rejectionReason', 'updatedAt'])
+            .hasOnly(['fullName', 'photoURL', 'phoneNumber', 'rawPhone', 'profilePhotoPath', 'idProofPath', 'collegeIdPath', 'consentAccepted', 'consentTimestamp', 'documentStatus', 'rejectionReason', 'updatedAt'])
         && (
           (
             request.resource.data.diff(resource.data).affectedKeys().hasAny(['idProofPath', 'collegeIdPath'])
